@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Cucumber tag expression"
+        default: "@smoke"
+      env:
+        description: "Target environment (dev|stg)"
+        default: "dev"
+
+jobs:
+  architecture:
+    name: Architecture rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - run: ./mvnw -B test
+
+  acceptance:
+    name: Acceptance (${{ matrix.browser }})
+    needs: architecture
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+    env:
+      TEST_STANDARD_USERNAME: ${{ secrets.TEST_STANDARD_USERNAME }}
+      TEST_STANDARD_PASSWORD: ${{ secrets.TEST_STANDARD_PASSWORD }}
+      TEST_LOCKED_OUT_USERNAME: ${{ secrets.TEST_LOCKED_OUT_USERNAME }}
+      TEST_LOCKED_OUT_PASSWORD: ${{ secrets.TEST_LOCKED_OUT_PASSWORD }}
+      TEST_INVALID_USERNAME: ${{ secrets.TEST_INVALID_USERNAME }}
+      TEST_INVALID_PASSWORD: ${{ secrets.TEST_INVALID_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Run acceptance tests
+        run: >
+          ./mvnw -B verify
+          -Denv=${{ inputs.env || 'dev' }}
+          -Dbrowser=${{ matrix.browser }}
+          -Dheadless=true
+          -Dparallelism=4
+          "-Dcucumber.filter.tags=${{ inputs.tags || 'not @wip' }}"
+      - name: Upload Serenity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serenity-report-${{ matrix.browser }}
+          path: target/site/serenity
